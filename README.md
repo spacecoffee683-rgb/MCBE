@@ -1,10 +1,31 @@
-# 蓝图助手 · Blueprint+
+﻿# 蓝图助手 · Blueprint+
 
 把 **Lamium 的蓝图投影**变成"能直接施工"的工具：准星对着虚影右键，方块就按蓝图补上；放错的位置自动纠正；蓝图之外的地方放不进去。
 
 面向 Minecraft 基岩版 **1.26.60** + **LeviLamina**（Windows x64 客户端）。
 
 ---
+
+## 前置依赖
+
+两个都装好之后，蓝图助手才有意义：
+
+| 前置 | 作用 | 版本要求 | 获取 |
+|---|---|---|---|
+| **LeviLamina**（客户端） | 基岩版模组加载器，蓝图助手是它的一个客户端插件 | 26.60.x（本项目针对 **26.60.9** 编译） | [LiteLDev/LeviLamina](https://github.com/LiteLDev/LeviLamina) |
+| **Lamium** | 蓝图投影模组，负责把 `.mcstructure` 显示成虚影，并写 `schematics.json` | **0.7.0+**（支持 MCBE 1.26.60.05、LeviLamina Client 26.60.4+） | [amatouhake/Lamium](https://github.com/amatouhake/Lamium) · [LeviMC 页面](https://levimc.org/mods/github.com/amatouhake/Lamium/) |
+
+**版本矩阵（已知可用组合）**
+
+| 组件 | 版本 |
+|---|---|
+| Minecraft Bedrock | 1.26.60.05（Windows x64） |
+| LeviLamina Client | 26.60.9 |
+| Lamium | 0.7.0 |
+| 蓝图助手 | 0.1.0 |
+
+> 没有 Lamium 时，行为包仍可独立工作（内置示例蓝图，可用 `/bpp:load` 载入），但没有「在游戏里挪投影、虚影跟着动」的体验。
+> 没有 LeviLamina 时，原生插件无法加载，右键放置与同步都用不了——只剩行为包的命令与检查功能。
 
 ## 功能
 

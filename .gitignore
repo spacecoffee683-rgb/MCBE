@@ -1,0 +1,31 @@
+# 构建产物
+**/build/
+*.obj
+*.o
+*.dll
+*.lib
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.mcpack
+*.mcaddon
+dist/
+
+# 第三方源码（由 fetch-deps.ps1 / git clone 获取）
+native/third_party/
+
+# IDE / 编辑器
+.vs/
+.vscode/
+.idea/
+
+# Node / Python 缓存
+**/node_modules/
+__pycache__/
+*.pyc
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini

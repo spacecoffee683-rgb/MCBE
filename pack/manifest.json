@@ -1,0 +1,41 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "蓝图助手 Blueprint+",
+    "description": "把 Lamium 蓝图的 .mcstructure 搬进本地世界：核对进度、自动纠错、按圈自动放置。输入 !bp help 查看指令。",
+    "uuid": "ebe4e21a-53e9-4ffc-82de-830027c1cd79",
+    "version": [0, 1, 0],
+    "min_engine_version": [1, 26, 30]
+  },
+  "modules": [
+    {
+      "description": "数据与脚本模块",
+      "type": "data",
+      "uuid": "cc34037b-b12f-4f8b-8b0e-950cded094f4",
+      "version": [0, 1, 0]
+    },
+    {
+      "description": "蓝图核对 / 纠错 / 轻松放置",
+      "type": "script",
+      "language": "javascript",
+      "uuid": "979a5cb3-6217-48d2-ab40-14b35c717206",
+      "entry": "scripts/main.js",
+      "version": [0, 1, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    },
+    {
+      "module_name": "@minecraft/server-ui",
+      "version": "2.0.0"
+    }
+  ],
+  "metadata": {
+    "authors": ["Blueprint+"],
+    "license": "MIT",
+    "product_type": "addon"
+  }
+}

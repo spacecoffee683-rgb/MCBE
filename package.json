@@ -1,0 +1,12 @@
+{
+  "name": "blueprint-plus",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Bedrock blueprint assistant: easy place, auto-correction and out-of-bounds guard for Lamium projections",
+  "scripts": {
+    "test": "node test/sim.mjs",
+    "validate": "node tools/validate_pack.mjs",
+    "build:mctools": "node tools/validate_pack.mjs"
+  }
+}

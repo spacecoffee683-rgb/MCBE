@@ -1,0 +1,55 @@
+{
+ "schematics": [
+  {
+   "id": "village",
+   "name": "村庄",
+   "file": "village.json",
+   "size": [
+    9,
+    10,
+    8
+   ],
+   "stats": {
+    "cells": 720,
+    "blocks": 344,
+    "kinds": 20
+   },
+   "origin": [
+    -426,
+    68,
+    15
+   ],
+   "preset": null
+  },
+  {
+   "id": "drowned_tower",
+   "name": "溺尸塔",
+   "file": "drowned_tower.json",
+   "size": [
+    64,
+    20,
+    64
+   ],
+   "stats": {
+    "cells": 82082,
+    "blocks": 3508,
+    "kinds": 21
+   },
+   "origin": [
+    114,
+    0,
+    72
+   ],
+   "preset": {
+    "origin": [
+     194,
+     22,
+     72
+    ],
+    "rotation": 0,
+    "mirror": "none",
+    "dimension": 0
+   }
+  }
+ ]
+}

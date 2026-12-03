@@ -437,7 +437,7 @@ function giveSelectorItem(player) {
   }
   try {
     container.addItem(makeSelector());
-    player.sendMessage('§a已给你「蓝图选框」：右键设点 A，潜行右键设点 B 后会弹出预览与微调');
+    player.sendMessage('§a已给你木剑：左键设点 A，右键设点 B 并弹出预览');
   } catch (err) {
     player.sendMessage('§c物品栏满了');
   }
@@ -537,27 +537,61 @@ function openSelectionEditor(player) {
   });
 }
 
-function handleSelector(player, block) {
-  const loc = block.location;
-  const corner = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
-  if (!state.selection) state.selection = { a: null, b: null };
+function heldItem(player) {
+  try {
+    const container = inventoryOf(player);
+    if (!container) return undefined;
+    return container.getItem(player.selectedSlotIndex);
+  } catch (err) {
+    return undefined;
+  }
+}
 
-  if (player.isSneaking) {
-    state.selection.b = corner;
-    state.dimensionId = player.dimension.id;
-    saveState();
-    const valid = validateSelection(state.selection.a, state.selection.b);
-    if (!valid.ok) {
-      player.sendMessage('§e点 B：' + valid.error);
-      return;
-    }
-    player.sendMessage(`§a点 B：${fmtPos(corner)}  选区 ${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）`);
+function setPointA(player, block) {
+  if (!state.selection) state.selection = { a: null, b: null };
+  const loc = block.location;
+  state.selection.a = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
+  state.dimensionId = player.dimension.id;
+  saveState();
+  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（左键设点，右键设点并预览）`);
+}
+
+function setPointB(player, block) {
+  if (!state.selection) state.selection = { a: null, b: null };
+  const loc = block.location;
+  state.selection.b = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
+  state.dimensionId = player.dimension.id;
+  saveState();
+  const valid = validateSelection(state.selection.a, state.selection.b);
+  if (!valid.ok) {
+    player.sendMessage('§e点 B：' + valid.error);
     openSelectionEditor(player);
-  } else {
-    state.selection.a = corner;
-    state.dimensionId = player.dimension.id;
-    saveState();
-    player.sendMessage(`§a点 A：${fmtPos(corner)}`);
+    return;
+  }
+  player.sendMessage(`§a点 B：${fmtPos(state.selection.b)}  选区 ${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）`);
+  openSelectionEditor(player);
+}
+
+let lastSelectAt = 0;
+
+// 左键：设置 A 点。取消这次破坏，避免真的挖掉方块。
+function installSelectionTool() {
+  try {
+    world.beforeEvents.playerBreakBlock.subscribe((ev) => {
+      if (!isSelector(heldItem(ev.player))) return;
+      ev.cancel = true;
+      const block = ev.block;
+      system.run(() => {
+        try {
+          setPointA(ev.player, block);
+        } catch (err) {
+          console.warn('[蓝图助手] 设点 A 失败: ' + err);
+        }
+      });
+    });
+    console.log('[蓝图助手] 选区左键已挂接');
+  } catch (err) {
+    console.warn('[蓝图助手] 无法挂接 playerBreakBlock: ' + err);
   }
 }
 
@@ -598,16 +632,6 @@ world.afterEvents.playerPlaceBlock.subscribe((ev) => {
 });
 
 world.afterEvents.playerInteractWithBlock.subscribe((ev) => {
-  if (isSelector(ev.itemStack)) {
-    system.run(() => {
-      try {
-        handleSelector(ev.player, ev.block);
-      } catch (err) {
-        console.warn('[蓝图助手] 选框失败: ' + err);
-      }
-    });
-    return;
-  }
   if (state.options.easyPlace) {
     console.log(`[蓝图助手] interact: ${ev.block?.typeId} face=${ev.blockFace} item=${ev.itemStack?.typeId ?? 'none'}`);
   }
@@ -1144,7 +1168,7 @@ function openMenu(player) {
     .button(`越界还原：${toggleText(state.options.guard)}`)
     .button(`消耗材料：${toggleText(state.options.consume)}`)
     .button(`长按连续放置：${toggleText(state.options.holdRepeat !== false)}`)
-    .button('§e给我蓝图选框')
+    .button('§e给我一把木剑（选框工具）')
     .button('§e选区预览 / 微调并导出')
     .button('§7清除选区')
     .button('关闭');
@@ -1280,9 +1304,23 @@ function placeTick() {
   }
   if (seq === lastPlaceSeq) return;
   lastPlaceSeq = seq;
-  if (!state.options.easyPlace) return;
 
   for (const player of world.getAllPlayers()) {
+    // 手持木剑：右键 = 设置 B 点并打开预览（不放置）
+    if (isSelector(heldItem(player))) {
+      const now = Date.now();
+      if (now - (lastSelectAt || 0) < 1200) continue; // 长按不重复弹窗
+      lastSelectAt = now;
+      const hit = player.getBlockFromViewDirection?.({ maxDistance: 16 });
+      if (!hit || !hit.block) {
+        player.sendMessage('§e准星没有指向方块，无法设点 B');
+        continue;
+      }
+      setPointB(player, hit.block);
+      continue;
+    }
+
+    if (!state.options.easyPlace) continue;
     const ghost = findGhostTarget(player);
     if (!ghost) continue;
     tryEasyPlace(player, { x: ghost.x, y: ghost.y, z: ghost.z });
@@ -1498,6 +1536,7 @@ system.run(() => {
     installChat();
     installScriptEvent();
     installEasyPlace();
+    installSelectionTool();
     system.runInterval(stepJob, 1);
     ensureSyncObjectives();
     system.runInterval(syncTick, 10);

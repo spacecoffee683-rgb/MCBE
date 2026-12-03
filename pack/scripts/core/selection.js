@@ -1,4 +1,4 @@
-// 选区导出：用「蓝图选框」点两个角，直接生成 .mcstructure
+﻿// 选区导出：用「蓝图选框」点两个角，直接生成 .mcstructure
 //
 // 生成走 @minecraft/server 的 StructureManager（createFromWorld），文件会落在
 // 世界目录的 structures/ 下，复制到 Lamium 的蓝图目录即可当投影用。
@@ -8,24 +8,18 @@
 
 import { ItemStack, world } from '@minecraft/server';
 
-export const SELECTOR_ITEM = 'minecraft:wooden_axe';
+export const SELECTOR_ITEM = 'minecraft:wooden_sword';
 export const SELECTOR_NAME = '§b蓝图选框';
+// 任意木剑都算选框工具，不再依赖自定义名字
 export const MAX_SIDE = 64;      // 单边上限，和原版结构方块对齐
 export const MAX_VOLUME = 64 * 64 * 64;
 
 export function isSelector(stack) {
-  return !!stack && stack.typeId === SELECTOR_ITEM && String(stack.nameTag || '').includes('蓝图选框');
+  return !!stack && stack.typeId === SELECTOR_ITEM;
 }
 
 export function makeSelector() {
-  const stack = new ItemStack(SELECTOR_ITEM, 1);
-  stack.nameTag = SELECTOR_NAME;
-  try {
-    stack.setLore(['§7右键：设点 A', '§7潜行右键：设点 B 并导出']);
-  } catch (err) {
-    // 旧版本没有 setLore，忽略
-  }
-  return stack;
+  return new ItemStack(SELECTOR_ITEM, 1);
 }
 
 export function normalizeSelection(a, b) {

@@ -1,4 +1,4 @@
-﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -478,7 +478,7 @@ function openSelectionNameForm(player) {
   const suggested = `bpp_${Date.now()}`;
   const form = new ModalFormData()
     .title('保存选区')
-    .body(`尺寸：${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）\nA ${fmtPos(sel.a)}   B ${fmtPos(sel.b)}`)
+    .label(`尺寸：${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）\nA ${fmtPos(sel.a)}   B ${fmtPos(sel.b)}`)
     .textField('名称', '字母 / 数字 / 下划线', suggested)
     .submitButton('导出 .mcstructure');
 
@@ -503,7 +503,7 @@ function openSelectionEditor(player) {
 
   const form = new ModalFormData()
     .title('选区预览 / 微调')
-    .body(summary)
+    .label(summary)
     .textField('A 点 X', '整数', String(a.x))
     .textField('A 点 Y', '整数', String(a.y))
     .textField('A 点 Z', '整数', String(a.z))

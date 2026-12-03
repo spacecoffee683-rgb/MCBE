@@ -1,6 +1,11 @@
 ﻿#include "mod/Plugin.h"
 
 #include "io/LamiumPlacements.h"
+#include "core/StructureExport.h"
+
+#include "mc/deps/game_refs/WeakRef.h"
+#include "mc/world/level/BlockSource.h"
+#include "mc/world/level/dimension/Dimension.h"
 
 #include "ll/api/event/Event.h"
 #include "ll/api/event/EventBus.h"
@@ -24,6 +29,17 @@
 #include "mc/world/scores/PlayerScoreSetFunction.h"
 #include "mc/world/scores/Scoreboard.h"
 #include "mc/world/scores/ScoreboardOperationResult.h"
+
+#include <windows.h>
+
+#ifndef MOUSE_MOUSEWHEEL
+#define MOUSE_MOUSEWHEEL 0x0100
+#endif
+
+#include <fstream>
+#include <regex>
+#include <sstream>
+#include <chrono>
 
 #include <array>
 #include <functional>
@@ -115,6 +131,8 @@ bool Plugin::load() {
     );
     // 按键必须在输入映射建立之前注册（load 早于 enable），否则不会出现在按键设置里。
     registerKeys();
+    startWheelListener();
+    loadExportConfig();
     return true;
 }
 
@@ -167,6 +185,13 @@ bool Plugin::enable() {
 }
 
 bool Plugin::disable() {
+    // 停掉滚轮监听线程
+    mWheelStop.store(true, std::memory_order_relaxed);
+    if (mWheelHwnd) {
+        PostMessageW(reinterpret_cast<HWND>(mWheelHwnd), WM_QUIT, 0, 0);
+    }
+    if (mWheelThread.joinable()) mWheelThread.join();
+
     auto& bus = ll::event::EventBus::getInstance();
     if (mServerTickListener) bus.removeListener(mServerTickListener);
     if (mClientTickListener) bus.removeListener(mClientTickListener);
@@ -247,6 +272,91 @@ void Plugin::installInputActionHooks() {
     getSelf().getLogger().info("input action handlers registered (use/place/attack)");
 }
 
+void Plugin::startWheelListener() {
+    if (mWheelThread.joinable()) return;
+    mWheelStop.store(false, std::memory_order_relaxed);
+
+    mWheelThread = std::thread([this] {
+        WNDCLASSEXW wc{};
+        wc.cbSize        = sizeof(wc);
+        wc.lpfnWndProc   = DefWindowProcW;
+        wc.hInstance     = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"BlueprintPlusWheelWindow";
+        RegisterClassExW(&wc);
+
+        HWND hwnd = CreateWindowExW(
+            0,
+            L"BlueprintPlusWheelWindow",
+            L"bpp-wheel",
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            nullptr,
+            wc.hInstance,
+            nullptr
+        );
+        if (!hwnd) {
+            getSelf().getLogger().warn("wheel listener: CreateWindowEx failed");
+            return;
+        }
+        mWheelHwnd = hwnd;
+
+        RAWINPUTDEVICE rid{};
+        rid.usUsagePage = 0x01; // generic desktop
+        rid.usUsage     = 0x02; // mouse
+        rid.dwFlags     = RIDEV_INPUTSINK;
+        rid.hwndTarget  = hwnd;
+        if (!RegisterRawInputDevices(&rid, 1, sizeof(rid))) {
+            getSelf().getLogger().warn("wheel listener: RegisterRawInputDevices failed");
+            DestroyWindow(hwnd);
+            mWheelHwnd = nullptr;
+            return;
+        }
+
+        getSelf().getLogger().info("wheel listener started (ctrl/shift + wheel nudges the active corner)");
+
+        MSG msg;
+        while (!mWheelStop.load(std::memory_order_relaxed) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_INPUT) {
+                RAWINPUT raw{};
+                UINT     size = sizeof(raw);
+                if (GetRawInputData(
+                        reinterpret_cast<HRAWINPUT>(msg.lParam),
+                        RID_INPUT,
+                        &raw,
+                        &size,
+                        sizeof(RAWINPUTHEADER)
+                    )
+                    != static_cast<UINT>(-1)) {
+                    if (raw.header.dwType == RIM_TYPEMOUSE
+                        && (raw.data.mouse.usFlags & MOUSE_MOUSEWHEEL) != 0) {
+                        short delta = static_cast<short>(raw.data.mouse.usButtonData);
+                        if (delta != 0) {
+                            bool modifier = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                            DWORD pid = 0;
+                            HWND  fg  = GetForegroundWindow();
+                            if (fg) GetWindowThreadProcessId(fg, &pid);
+                            if (modifier && pid == GetCurrentProcessId()) {
+                                mNudgeDir.store(delta > 0 ? 1 : -1, std::memory_order_relaxed);
+                                mNudgeSeq.fetch_add(1, std::memory_order_relaxed);
+                                mNudgeDirty.store(true, std::memory_order_relaxed);
+                            }
+                        }
+                    }
+                }
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        DestroyWindow(hwnd);
+        mWheelHwnd = nullptr;
+    });
+}
+
 void Plugin::onClientTick() {
     if (!mClientHooked) return;
     if (mClientTicks == 0) getSelf().getLogger().info("first client tick via hook");
@@ -265,11 +375,14 @@ void Plugin::onClientTick() {
     }
     if (++mClientTicks % 20 != 0) return;
     pollPlacements();
+    pollStructureExports();
 }
 
 void Plugin::onServerTick() {
     if (!mServerHooked) return;
     if (++mServerTicks % 4 != 0) return;
+
+    pollExportRequests();
 
     // 每 20 tick 从计分板读回设置，保证界面/按键两边一致
     if (mServerTicks % 20 == 0 && !mSettingsDirty.load(std::memory_order_relaxed)) {
@@ -278,7 +391,9 @@ void Plugin::onServerTick() {
 
     if (!mDirty.load(std::memory_order_relaxed) && !mSettingsDirty.load(std::memory_order_relaxed)
         && !mPlaceDirty.load(std::memory_order_relaxed)
-        && !mMenuDirty.load(std::memory_order_relaxed)) {
+        && !mMenuDirty.load(std::memory_order_relaxed)
+        && !mNudgeDirty.load(std::memory_order_relaxed)
+        && !mExportDirty.load(std::memory_order_relaxed)) {
         return;
     }
     writeScoreboard();
@@ -312,6 +427,175 @@ void Plugin::readSettingsFromScoreboard() {
             }
             break;
         }
+    }
+}
+
+void Plugin::loadExportConfig() {
+    auto dir = getSelf().getConfigDir();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+
+    auto file = dir / "config.json";
+    if (!std::filesystem::exists(file, ec)) {
+        std::ofstream out(file);
+        if (out) {
+            out << "{\n"
+                   "  \"exportDir\": \"\"\n"
+                   "}\n";
+        }
+    }
+
+    std::ifstream in(file);
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    std::string text = ss.str();
+
+    std::smatch match;
+    std::regex  re("\"exportDir\"\\s*:\\s*\"([^\"]*)\"");
+    if (std::regex_search(text, match, re)) {
+        mExportDir = match[1].str();
+    }
+    getSelf().getLogger().info(
+        "export config: {} (exportDir='{}')",
+        file.string(),
+        mExportDir.empty() ? std::string("<default: mods/Lamium/schematics>") : mExportDir.string()
+    );
+}
+
+void Plugin::pollExportRequests() {
+    auto level = ll::service::getLevel();
+    if (!level) return;
+
+    auto& scoreboard = level->getScoreboard();
+    auto  objectives = scoreboard.getObjectives();
+    if (objectives.empty()) return;
+    auto& id = scoreboard.createScoreboardId("bpp:state");
+
+    auto read = [&](char const* name) -> std::optional<int> {
+        for (auto const* constObjective : objectives) {
+            if (!constObjective) continue;
+            if (constObjective->mName.get() != name) continue;
+            auto info = constObjective->getPlayerScore(id);
+            if (info.mValid) return static_cast<int>(info.mValue);
+            return std::nullopt;
+        }
+        return std::nullopt;
+    };
+
+    auto req = read("bppreq");
+    if (!req || *req == mLastExportReq) return;
+    mLastExportReq = *req;
+
+    auto ax = read("bppax"), ay = read("bppay"), az = read("bppaz");
+    auto bx = read("bppbx"), by = read("bppby"), bz = read("bppbz");
+    auto dimv = read("bppdim");
+    if (!ax || !ay || !az || !bx || !by || !bz) {
+        mExportResult.store(-1, std::memory_order_relaxed);
+        mExportDirty.store(true, std::memory_order_relaxed);
+        getSelf().getLogger().warn("export request missing coordinates");
+        return;
+    }
+
+    int const dimIndex = dimv.value_or(0);
+    auto      dimWeak = level->getDimension(DimensionType{dimIndex});
+    auto      holder  = dimWeak.lock();
+    if (!holder) {
+        mExportResult.store(-2, std::memory_order_relaxed);
+        mExportDirty.store(true, std::memory_order_relaxed);
+        getSelf().getLogger().warn("export: dimension {} not available", dimIndex);
+        return;
+    }
+
+    auto& region = holder->getBlockSourceFromMainChunkSource();
+
+    bpp::core::StructureBox box{*ax, *ay, *az, *bx, *by, *bz};
+    std::string        error;
+    auto               inner = bpp::core::buildStructureNbt(region, box, &error);
+    if (!inner) {
+        mExportResult.store(-3, std::memory_order_relaxed);
+        mExportDirty.store(true, std::memory_order_relaxed);
+        getSelf().getLogger().warn("export: build failed: {}", error);
+        return;
+    }
+
+    int const minX = std::min(*ax, *bx);
+    int const minY = std::min(*ay, *by);
+    int const minZ = std::min(*az, *bz);
+    int const sx   = std::abs(*bx - *ax) + 1;
+    int const sy   = std::abs(*by - *ay) + 1;
+    int const sz   = std::abs(*bz - *az) + 1;
+
+    auto file = bpp::core::wrapStructureFile(*inner, {sx, sy, sz}, {minX, minY, minZ});
+    if (!file) {
+        mExportResult.store(-4, std::memory_order_relaxed);
+        mExportDirty.store(true, std::memory_order_relaxed);
+        getSelf().getLogger().warn("export: compression failed");
+        return;
+    }
+
+    std::filesystem::path target =
+        mExportDir.empty() ? (getSelf().getModDir().parent_path() / "Lamium" / "schematics") : mExportDir;
+    std::error_code ec;
+    std::filesystem::create_directories(target, ec);
+
+    auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+    auto path  = target / ("bpp_" + std::to_string(stamp) + ".mcstructure");
+
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+        mExportResult.store(-5, std::memory_order_relaxed);
+        mExportDirty.store(true, std::memory_order_relaxed);
+        getSelf().getLogger().warn("export: cannot write {}", path.string());
+        return;
+    }
+    out.write(file->c_str(), static_cast<std::streamsize>(file->size()));
+    out.close();
+
+    mExportResult.store(1, std::memory_order_relaxed);
+    mExportDirty.store(true, std::memory_order_relaxed);
+    getSelf().getLogger().info("export: {}x{}x{} -> {}", sx, sy, sz, path.string());
+}
+
+void Plugin::pollStructureExports() {
+    auto worldPath = ll::getWorldPath();
+    if (!worldPath) return;
+
+    auto            structures = *worldPath / "structures";
+    std::error_code ec;
+    if (!std::filesystem::exists(structures, ec)) return;
+
+    if (!mExportScanInit) {
+        mLastExportScan = std::filesystem::file_time_type::clock::now();
+        mExportScanInit = true;
+    }
+
+    std::filesystem::path target =
+        mExportDir.empty() ? (getSelf().getModDir().parent_path() / "Lamium" / "schematics") : mExportDir;
+
+    for (auto const& entry : std::filesystem::directory_iterator(structures, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec) || ec) continue;
+        if (entry.path().extension() != ".mcstructure") continue;
+
+        auto stamp = std::filesystem::last_write_time(entry.path(), ec);
+        if (ec) continue;
+        if (stamp <= mLastExportScan) continue;
+
+        std::filesystem::create_directories(target, ec);
+        auto dest = target / entry.path().filename();
+        std::filesystem::copy_file(
+            entry.path(),
+            dest,
+            std::filesystem::copy_options::overwrite_existing,
+            ec
+        );
+        if (ec) {
+            getSelf().getLogger().warn("copy structure failed: {} ({})", dest.string(), ec.message());
+        } else {
+            getSelf().getLogger().info("structure exported: {}", dest.string());
+        }
+        mLastExportScan = stamp;
     }
 }
 
@@ -382,7 +666,8 @@ void Plugin::writeScoreboard() {
 
     auto& scoreboard = level->getScoreboard();
 
-    std::array<ScoreField, 13> fields{{
+        // 设置项只由行为包写入，插件只读，避免默认值覆盖玩家在 F9 菜单里的选择
+    std::array<ScoreField, 12> fields{{
         {"bppx", state.x, true},
         {"bppy", state.y, true},
         {"bppz", state.z, true},
@@ -390,12 +675,11 @@ void Plugin::writeScoreboard() {
         {"bppmirror", state.mirror, true},
         {"bppdim", state.dimension, true},
         {"bppfile", state.fileHash, true},
-        {"bppeasy", mSettings[0].load() ? 1 : 0, false},
-        {"bppguard", mSettings[1].load() ? 1 : 0, false},
-        {"bppauto", mSettings[2].load() ? 1 : 0, false},
-        {"bpphold", mSettings[3].load() ? 1 : 0, false},
         {"bppplace", mPlaceSeq.load(), false},
         {"bppmenu", mMenuSeq.load(), false},
+        {"bppnudge", mNudgeSeq.load(), false},
+        {"bppdir", mNudgeDir.load(), false},
+        {"bppxres", mExportResult.load(), false},
     }};
 
     // 目标由行为包用 Script API 创建；这里按名字找到（getObjectives 是内联实现，不走 MCAPI）。
@@ -431,6 +715,8 @@ void Plugin::writeScoreboard() {
         mSettingsDirty.store(false, std::memory_order_relaxed);
         mPlaceDirty.store(false, std::memory_order_relaxed);
         mMenuDirty.store(false, std::memory_order_relaxed);
+        mNudgeDirty.store(false, std::memory_order_relaxed);
+        mExportDirty.store(false, std::memory_order_relaxed);
         if (!mWroteOnce.exchange(true)) {
             getSelf().getLogger().info(
                 "scoreboard sync written: {} fields ({} {} {})",
@@ -446,45 +732,14 @@ void Plugin::writeScoreboard() {
 void Plugin::registerKeys() {
     auto& registry = ll::input::KeyRegistry::getInstance();
 
-    // 键码：F6 / F7 / F4（可以在游戏“设置 → 按键”里重新绑定）
-    auto& easy = registry.getOrCreateKey("bpp_easy", {117}, true);
-    easy.registerButtonDownHandler([this](FocusImpact, IClientInstance&) {
-        toggleSetting(0, "Easy Place");
-    });
-
-    auto& guard = registry.getOrCreateKey("bpp_guard", {118}, true);
-    guard.registerButtonDownHandler([this](FocusImpact, IClientInstance&) {
-        toggleSetting(1, "越界还原");
-    });
-
-    auto& autoPlace = registry.getOrCreateKey("bpp_auto", {115}, true);
-    autoPlace.registerButtonDownHandler([this](FocusImpact, IClientInstance&) {
-        toggleSetting(2, "空手自动放置");
-    });
-
+    // 只保留一个键：F9 打开设置界面，其余开关全部在界面里改
     auto& menu = registry.getOrCreateKey("bpp_menu", {120}, true);
     menu.registerButtonDownHandler([this](FocusImpact, IClientInstance&) {
         mMenuSeq.fetch_add(1, std::memory_order_relaxed);
         mMenuDirty.store(true, std::memory_order_relaxed);
     });
 
-    auto& place = registry.getOrCreateKey("bpp_place", {121}, true);
-    place.registerButtonDownHandler([this](FocusImpact, IClientInstance&) {
-        mPlaceSeq.fetch_add(1, std::memory_order_relaxed);
-        mPlaceDirty.store(true, std::memory_order_relaxed);
-        getSelf().getLogger().info("place key pressed (seq {})", mPlaceSeq.load());
-    });
-
-    getSelf().getLogger().info("keys registered: F6=Easy Place, F7=越界还原, F4=空手自动放置, F10=放置, F9=设置界面");
-}
-
-void Plugin::toggleSetting(int index, char const* label) {
-    if (index < 0 || index >= static_cast<int>(mSettings.size())) return;
-    auto& setting = mSettings[static_cast<size_t>(index)];
-    bool  next    = !setting.load(std::memory_order_relaxed);
-    setting.store(next, std::memory_order_relaxed);
-    mSettingsDirty.store(true, std::memory_order_relaxed);
-    getSelf().getLogger().info("{} -> {}", label, next ? "on" : "off");
+    getSelf().getLogger().info("keys registered: F9=设置界面");
 }
 
 } // namespace blueprintplus

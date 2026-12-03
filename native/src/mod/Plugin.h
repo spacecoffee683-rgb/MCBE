@@ -7,6 +7,8 @@
 #include <array>
 #include <filesystem>
 #include <vector>
+#include <thread>
+#include <atomic>
 
 #include <mutex>
 
@@ -57,17 +59,29 @@ private:
     
     std::filesystem::path          mPlacementsFile;
     std::filesystem::file_time_type mLastWrite{};
+    std::filesystem::file_time_type mLastExportScan{};
+    bool                           mExportScanInit{false};
+    std::filesystem::path          mExportDir;
     unsigned long long             mClientTicks{0};
     unsigned long long             mServerTicks{0};
 
     std::mutex             mSyncMutex;
     SyncState              mSync;
     std::atomic<bool>      mDirty{false};
-    std::atomic<bool>      mSettingsDirty{true};
+    std::atomic<bool>      mSettingsDirty{false};
     std::atomic<int>       mPlaceSeq{0};
     std::atomic<int>       mMenuSeq{0};
+    std::atomic<int>       mNudgeSeq{0};
+    std::atomic<int>       mNudgeDir{1};
+    std::atomic<int>       mExportResult{0};
     std::atomic<bool>      mPlaceDirty{false};
     std::atomic<bool>      mMenuDirty{false};
+    std::atomic<bool>      mNudgeDirty{false};
+    std::atomic<bool>      mExportDirty{false};
+    int                    mLastExportReq{0};
+    std::atomic<bool>      mWheelStop{false};
+    std::thread            mWheelThread;
+    void*                  mWheelHwnd{nullptr};
     std::atomic<bool>      mWroteOnce{false};
 
     // 0 Easy Place / 1 越界还原 / 2 空手自动放置 / 3 长按连续放置
@@ -79,9 +93,12 @@ private:
 
     void registerKeys();
     void installInputActionHooks();
-    void toggleSetting(int index, char const* label);
+    void startWheelListener();
     void readSettingsFromScoreboard();
     void pollPlacements();
+    void loadExportConfig();
+    void pollStructureExports();
+    void pollExportRequests();
     void writeScoreboard();
 };
 

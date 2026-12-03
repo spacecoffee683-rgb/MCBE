@@ -72,7 +72,7 @@ function defaultState() {
     dimensionId: null,
     options: { ...DEFAULT_OPTIONS },
     stats: null,
-    selection: { a: null, b: null, active: 'a' },
+    selection: { a: null, b: null, active: 'a', axis: 0 },
     lastStructure: null,
   };
 }
@@ -595,7 +595,7 @@ function setPointA(player, block) {
   state.selection.a = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
   state.dimensionId = player.dimension.id;
   saveState();
-  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（按住 · 键滚轮可微调）`);
+  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（N 切轴，[ ] 微调）`);
 }
 
 function setPointB(player, block) {
@@ -1273,7 +1273,7 @@ function openMenu(player) {
 // ---------------------------------------------------------------- 原生插件同步桥
 
 function ensureSyncObjectives() {
-  const ids = SYNC_OBJECTIVES.concat(SYNC_SETTINGS.map((s) => s.objective)).concat(['bppplace', 'bppmenu', 'bppnudge', 'bppdir', 'bppreq', 'bppax', 'bppay', 'bppaz', 'bppbx', 'bppby', 'bppbz', 'bppxres']);
+  const ids = SYNC_OBJECTIVES.concat(SYNC_SETTINGS.map((s) => s.objective)).concat(['bppplace', 'bppmenu', 'bppnudge', 'bppdir', 'bppaxis', 'bppreq', 'bppax', 'bppay', 'bppaz', 'bppbx', 'bppby', 'bppbz', 'bppxres']);
   for (const id of ids) {
     try {
       if (!world.scoreboard.getObjective(id)) world.scoreboard.addObjective(id, id);
@@ -1499,18 +1499,38 @@ function nudgeTick() {
   const player = world.getAllPlayers()[0];
   if (!player) return;
 
-  const view = player.getViewDirection();
-  const ax = Math.abs(view.x);
-  const ay = Math.abs(view.y);
-  const az = Math.abs(view.z);
-  let axis = 'y';
-  if (ax >= ay && ax >= az) axis = 'x';
-  else if (az >= ay) axis = 'z';
-
-  const sign = view[axis] >= 0 ? 1 : -1;
-  point[axis] += info.dir * sign;
+  const axisIndex = Number.isInteger(sel.axis) ? ((sel.axis % 3) + 3) % 3 : 0;
+  const axis = ['x', 'y', 'z'][axisIndex];
+  point[axis] += info.dir;
   saveState();
-  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（· + 滚轮，沿视线 ${axis.toUpperCase()} 轴）`);
+  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（轴 ${axis.toUpperCase()}，N 切换轴，[ ] 移动）`);
+}
+
+let lastAxisSeq = null;
+
+// N 键：切换微调轴（X → Y → Z）
+function axisTick() {
+  const objective = world.scoreboard.getObjective('bppaxis');
+  if (!objective) return;
+  let seq;
+  try {
+    seq = objective.getScore(SYNC_PLAYER);
+  } catch (err) {
+    return;
+  }
+  if (typeof seq !== 'number') return;
+  if (lastAxisSeq === null) {
+    lastAxisSeq = seq;
+    return;
+  }
+  if (seq === lastAxisSeq) return;
+  lastAxisSeq = seq;
+
+  if (!state.selection) state.selection = { a: null, b: null, active: 'a', axis: 0 };
+  state.selection.axis = ((Number(state.selection.axis) || 0) + 1) % 3;
+  saveState();
+  const name = ['X', 'Y', 'Z'][state.selection.axis];
+  for (const p of world.getAllPlayers()) p.sendMessage(`§b微调轴：${name}（[ ] 移动）`);
 }
 
 let lastMenuSeq = null;
@@ -1730,6 +1750,7 @@ system.run(() => {
     system.runInterval(menuTick, 2);
     system.runInterval(nudgeTick, 2);
     system.runInterval(exportResultTick, 4);
+    system.runInterval(axisTick, 2);
     system.runInterval(drawSelectionBox, 5);
 
     console.log(`[蓝图助手] v${VERSION} 已加载，蓝图 ${SCHEMATICS.length} 个；输入 !bp help`);

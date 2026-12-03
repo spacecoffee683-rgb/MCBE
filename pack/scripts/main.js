@@ -1,4 +1,4 @@
-﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -502,7 +502,8 @@ function openSelectionNameForm(player) {
 
   form.show(player).then((res) => {
     if (res.canceled) return;
-    const name = String((res.formValues || [])[0] ?? suggested);
+    const rawName = Array.isArray(res.formValues) ? res.formValues : [];
+    const name = rawName.map((v) => String(v ?? '').trim()).filter((s) => s.length > 0).pop() || suggested;
     exportSelection(player, name);
   }).catch((err) => {
     console.warn('[蓝图助手] 命名表单失败: ' + err);
@@ -532,9 +533,18 @@ function openSelectionEditor(player) {
 
   form.show(player).then((res) => {
     if (res.canceled) return;
-    const nums = (res.formValues || []).map((v) => Number(String(v).trim()));
-    if (nums.length < 6 || nums.some((n) => !Number.isFinite(n))) {
-      player.sendMessage('§c坐标必须是数字');
+    // label() 在部分版本会占一个 formValues 槽位（undefined），
+    // 所以按「能转成数字的项」收集，而不是按固定下标。
+    const raw = Array.isArray(res.formValues) ? res.formValues : [];
+    const nums = raw
+      .map((v) => (v && typeof v === 'object' ? (v.value ?? v.text) : v))
+      .map((v) => String(v ?? '').trim())
+      .filter((s) => s.length > 0)
+      .map((s) => Number(s))
+      .filter((n) => Number.isFinite(n));
+    console.log('[蓝图助手] 选区表单值: ' + JSON.stringify(res.formValues));
+    if (nums.length !== 6) {
+      player.sendMessage('§c坐标必须是 6 个数字（收到 ' + nums.length + ' 个）');
       system.run(() => openSelectionEditor(player));
       return;
     }

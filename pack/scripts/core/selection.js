@@ -73,8 +73,8 @@ export function exportRegion(dimension, a, b, name) {
   const id = sanitizeName(name);
   const { min, max, size } = valid;
 
-  // saveMode：0=World / 1=Memory（枚举），再兜底不带 options
-  const modes = [0, 1, 'world', 'disk', undefined];
+  // StructureSaveMode 是字符串枚举：'World' 才会落盘到 world/structures
+  const modes = ['World', 'Memory', 0, 1, undefined];
   let lastError = null;
 
   for (const saveMode of modes) {

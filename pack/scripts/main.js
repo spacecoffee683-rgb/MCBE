@@ -1,4 +1,4 @@
-﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -16,6 +16,7 @@ import {
   worldSize, normalizeRotation, normalizeMirror, normalizeLayer, layerLabel, FULL_LAYER,
 } from './core/placement.js';
 import { findUnknownStates } from './core/states.js';
+import { isSelector, makeSelector, exportRegion, validateSelection, normalizeSelection } from './core/selection.js';
 
 const PROP = 'bpp:state';
 const VERSION = '0.3.0';
@@ -69,6 +70,8 @@ function defaultState() {
     dimensionId: null,
     options: { ...DEFAULT_OPTIONS },
     stats: null,
+    selection: { a: null, b: null },
+    lastStructure: null,
   };
 }
 
@@ -424,6 +427,70 @@ function handleWand(player, block, face) {
   saveState();
 }
 
+// ---------------------------------------------------------------- 选区导出
+
+function giveSelectorItem(player) {
+  const container = inventoryOf(player);
+  if (!container) {
+    player.sendMessage('§c拿不到物品栏');
+    return;
+  }
+  try {
+    container.addItem(makeSelector());
+    player.sendMessage('§a已给你「蓝图选框」：右键设点 A，潜行右键设点 B 并导出');
+  } catch (err) {
+    player.sendMessage('§c物品栏满了');
+  }
+}
+
+function exportSelection(player, name) {
+  const sel = state.selection || { a: null, b: null };
+  const valid = validateSelection(sel.a, sel.b);
+  if (!valid.ok) {
+    player.sendMessage('§e' + valid.error);
+    return;
+  }
+  let dimension = player.dimension;
+  try {
+    if (state.dimensionId) dimension = world.getDimension(state.dimensionId);
+  } catch (err) {
+    dimension = player.dimension;
+  }
+  const res = exportRegion(dimension, sel.a, sel.b, name || state.lastStructure || `选区_${Date.now()}`);
+  if (!res.ok) {
+    player.sendMessage('§c' + res.error);
+    return;
+  }
+  state.lastStructure = res.id;
+  saveState();
+  player.sendMessage(`§a已导出 ${res.size.x}×${res.size.y}×${res.size.z}（${res.size.x * res.size.y * res.size.z} 格）→ §f${res.id}§r`);
+  player.sendMessage('§7文件在世界目录的 structures/ 下，复制到 Lamium 蓝图目录即可投影');
+}
+
+function handleSelector(player, block) {
+  const loc = block.location;
+  const corner = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
+  if (!state.selection) state.selection = { a: null, b: null };
+
+  if (player.isSneaking) {
+    state.selection.b = corner;
+    state.dimensionId = player.dimension.id;
+    saveState();
+    const valid = validateSelection(state.selection.a, state.selection.b);
+    if (!valid.ok) {
+      player.sendMessage('§e点 B：' + valid.error);
+      return;
+    }
+    player.sendMessage(`§a点 B：${fmtPos(corner)}  选区 ${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）`);
+    exportSelection(player, `选区_${Date.now()}`);
+  } else {
+    state.selection.a = corner;
+    state.dimensionId = player.dimension.id;
+    saveState();
+    player.sendMessage(`§a点 A：${fmtPos(corner)}`);
+  }
+}
+
 function installEasyPlace() {
   try {
     // 手持方块右键时，原版会先放下方块；如果视线里有蓝图虚影，就把这次放置"重定向"到虚影格：
@@ -460,6 +527,16 @@ world.afterEvents.playerPlaceBlock.subscribe((ev) => {
 });
 
 world.afterEvents.playerInteractWithBlock.subscribe((ev) => {
+  if (isSelector(ev.itemStack)) {
+    system.run(() => {
+      try {
+        handleSelector(ev.player, ev.block);
+      } catch (err) {
+        console.warn('[蓝图助手] 选框失败: ' + err);
+      }
+    });
+    return;
+  }
   if (state.options.easyPlace) {
     console.log(`[蓝图助手] interact: ${ev.block?.typeId} face=${ev.blockFace} item=${ev.itemStack?.typeId ?? 'none'}`);
   }
@@ -987,12 +1064,18 @@ function openMenu(player) {
       '',
       '§7Easy Place：空手右键蓝图虚影处，自动放上正确方块',
       '§7越界还原：蓝图里是空气的位置被放上方块时自动清掉',
+      '',
+      `选区：A ${state.selection?.a ? fmtPos(state.selection.a) : '未设'}  B ${state.selection?.b ? fmtPos(state.selection.b) : '未设'}`,
+      state.lastStructure ? `上次导出：${state.lastStructure}` : '§7用「蓝图选框」右键点 A、潜行右键点 B 即可导出 .mcstructure',
     ].join('\n'))
     .button(`Easy Place：${toggleText(state.options.easyPlace)}`)
     .button(`自动放置（空手）：${toggleText(state.options.autoPlace)}`)
     .button(`越界还原：${toggleText(state.options.guard)}`)
     .button(`消耗材料：${toggleText(state.options.consume)}`)
     .button(`长按连续放置：${toggleText(state.options.holdRepeat !== false)}`)
+    .button('§e给我蓝图选框')
+    .button('§e导出选区为 .mcstructure')
+    .button('§7清除选区')
     .button('关闭');
 
   form.show(player).then((response) => {
@@ -1016,6 +1099,18 @@ function openMenu(player) {
       case 4:
         state.options.holdRepeat = state.options.holdRepeat === false;
         writeSettingScore('bpphold', state.options.holdRepeat);
+        break;
+      case 5:
+        giveSelectorItem(player);
+        return;
+      case 6:
+        exportSelection(player, `选区_${Date.now()}`);
+        return;
+      case 7:
+        state.selection = { a: null, b: null };
+        state.lastStructure = null;
+        saveState();
+        player.sendMessage('§7选区已清除');
         break;
       default:
         return;

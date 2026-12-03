@@ -1,4 +1,4 @@
-// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -7,7 +7,7 @@
 //  * 指令走聊天（!bp ...）与 /scriptevent bpp:...，不依赖作弊开关。
 
 import { world, system, BlockPermutation, ItemStack, CustomCommandParamType } from '@minecraft/server';
-import { ActionFormData } from '@minecraft/server-ui';
+import { ActionFormData, ModalFormData } from '@minecraft/server-ui';
 
 import { SCHEMATICS } from './data/registry.js';
 import { decodeSchematic, expectedEntryAt, makeContext, isAirId } from './core/schematic.js';
@@ -437,7 +437,7 @@ function giveSelectorItem(player) {
   }
   try {
     container.addItem(makeSelector());
-    player.sendMessage('§a已给你「蓝图选框」：右键设点 A，潜行右键设点 B 并导出');
+    player.sendMessage('§a已给你「蓝图选框」：右键设点 A，潜行右键设点 B 后会弹出预览与微调');
   } catch (err) {
     player.sendMessage('§c物品栏满了');
   }
@@ -456,7 +456,7 @@ function exportSelection(player, name) {
   } catch (err) {
     dimension = player.dimension;
   }
-  const res = exportRegion(dimension, sel.a, sel.b, name || state.lastStructure || `选区_${Date.now()}`);
+  const res = exportRegion(dimension, sel.a, sel.b, name || state.lastStructure || `bpp_${Date.now()}`);
   if (!res.ok) {
     player.sendMessage('§c' + res.error);
     return;
@@ -465,6 +465,76 @@ function exportSelection(player, name) {
   saveState();
   player.sendMessage(`§a已导出 ${res.size.x}×${res.size.y}×${res.size.z}（${res.size.x * res.size.y * res.size.z} 格）→ §f${res.id}§r`);
   player.sendMessage('§7文件在世界目录的 structures/ 下，复制到 Lamium 蓝图目录即可投影');
+}
+
+/** 命名表单：确认后再真正写文件 */
+function openSelectionNameForm(player) {
+  const sel = state.selection || { a: null, b: null };
+  const valid = validateSelection(sel.a, sel.b);
+  if (!valid.ok) {
+    player.sendMessage('§e' + valid.error);
+    return;
+  }
+  const suggested = `bpp_${Date.now()}`;
+  const form = new ModalFormData()
+    .title('保存选区')
+    .body(`尺寸：${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）\nA ${fmtPos(sel.a)}   B ${fmtPos(sel.b)}`)
+    .textField('名称', '字母 / 数字 / 下划线', suggested)
+    .submitButton('导出 .mcstructure');
+
+  form.show(player).then((res) => {
+    if (res.canceled) return;
+    const name = String((res.formValues || [])[0] ?? suggested);
+    exportSelection(player, name);
+  }).catch((err) => {
+    console.warn('[蓝图助手] 命名表单失败: ' + err);
+  });
+}
+
+/** 选区预览 / 微调：显示并允许修改 A、B 的六个坐标 */
+function openSelectionEditor(player) {
+  if (!state.selection) state.selection = { a: null, b: null };
+  const a = state.selection.a || { x: 0, y: 64, z: 0 };
+  const b = state.selection.b || { x: 0, y: 64, z: 0 };
+  const valid = validateSelection(state.selection.a, state.selection.b);
+  const summary = valid.ok
+    ? `当前尺寸：${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）`
+    : `⚠ ${valid.error}`;
+
+  const form = new ModalFormData()
+    .title('选区预览 / 微调')
+    .body(summary)
+    .textField('A 点 X', '整数', String(a.x))
+    .textField('A 点 Y', '整数', String(a.y))
+    .textField('A 点 Z', '整数', String(a.z))
+    .textField('B 点 X', '整数', String(b.x))
+    .textField('B 点 Y', '整数', String(b.y))
+    .textField('B 点 Z', '整数', String(b.z))
+    .submitButton('下一步：命名');
+
+  form.show(player).then((res) => {
+    if (res.canceled) return;
+    const nums = (res.formValues || []).map((v) => Number(String(v).trim()));
+    if (nums.length < 6 || nums.some((n) => !Number.isFinite(n))) {
+      player.sendMessage('§c坐标必须是数字');
+      system.run(() => openSelectionEditor(player));
+      return;
+    }
+    const na = { x: Math.trunc(nums[0]), y: Math.trunc(nums[1]), z: Math.trunc(nums[2]) };
+    const nb = { x: Math.trunc(nums[3]), y: Math.trunc(nums[4]), z: Math.trunc(nums[5]) };
+    const check = validateSelection(na, nb);
+    if (!check.ok) {
+      player.sendMessage('§e' + check.error);
+      system.run(() => openSelectionEditor(player));
+      return;
+    }
+    state.selection = { a: na, b: nb };
+    state.dimensionId = player.dimension.id;
+    saveState();
+    system.run(() => openSelectionNameForm(player));
+  }).catch((err) => {
+    console.warn('[蓝图助手] 选区表单失败: ' + err);
+  });
 }
 
 function handleSelector(player, block) {
@@ -482,7 +552,7 @@ function handleSelector(player, block) {
       return;
     }
     player.sendMessage(`§a点 B：${fmtPos(corner)}  选区 ${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）`);
-    exportSelection(player, `选区_${Date.now()}`);
+    openSelectionEditor(player);
   } else {
     state.selection.a = corner;
     state.dimensionId = player.dimension.id;
@@ -490,6 +560,7 @@ function handleSelector(player, block) {
     player.sendMessage(`§a点 A：${fmtPos(corner)}`);
   }
 }
+
 
 function installEasyPlace() {
   try {
@@ -1074,7 +1145,7 @@ function openMenu(player) {
     .button(`消耗材料：${toggleText(state.options.consume)}`)
     .button(`长按连续放置：${toggleText(state.options.holdRepeat !== false)}`)
     .button('§e给我蓝图选框')
-    .button('§e导出选区为 .mcstructure')
+    .button('§e选区预览 / 微调并导出')
     .button('§7清除选区')
     .button('关闭');
 
@@ -1104,7 +1175,7 @@ function openMenu(player) {
         giveSelectorItem(player);
         return;
       case 6:
-        exportSelection(player, `选区_${Date.now()}`);
+        system.run(() => openSelectionEditor(player));
         return;
       case 7:
         state.selection = { a: null, b: null };

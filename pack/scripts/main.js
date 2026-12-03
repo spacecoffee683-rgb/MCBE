@@ -1,4 +1,4 @@
-// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -70,7 +70,7 @@ function defaultState() {
     dimensionId: null,
     options: { ...DEFAULT_OPTIONS },
     stats: null,
-    selection: { a: null, b: null },
+    selection: { a: null, b: null, active: 'a' },
     lastStructure: null,
   };
 }
@@ -549,15 +549,17 @@ function heldItem(player) {
 
 function setPointA(player, block) {
   if (!state.selection) state.selection = { a: null, b: null };
+  state.selection.active = 'a';
   const loc = block.location;
   state.selection.a = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
   state.dimensionId = player.dimension.id;
   saveState();
-  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（左键设点，右键设点并预览）`);
+  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（Alt+滚轮可微调）`);
 }
 
 function setPointB(player, block) {
   if (!state.selection) state.selection = { a: null, b: null };
+  state.selection.active = 'b';
   const loc = block.location;
   state.selection.b = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
   state.dimensionId = player.dimension.id;
@@ -1160,7 +1162,7 @@ function openMenu(player) {
       '§7Easy Place：空手右键蓝图虚影处，自动放上正确方块',
       '§7越界还原：蓝图里是空气的位置被放上方块时自动清掉',
       '',
-      `选区：A ${state.selection?.a ? fmtPos(state.selection.a) : '未设'}  B ${state.selection?.b ? fmtPos(state.selection.b) : '未设'}`,
+      `选区：A ${state.selection?.a ? fmtPos(state.selection.a) : '未设'}  B ${state.selection?.b ? fmtPos(state.selection.b) : '未设'}  当前微调：${state.selection?.active === 'b' ? 'B' : 'A'}`,
       state.lastStructure ? `上次导出：${state.lastStructure}` : '§7用「蓝图选框」右键点 A、潜行右键点 B 即可导出 .mcstructure',
     ].join('\n'))
     .button(`Easy Place：${toggleText(state.options.easyPlace)}`)
@@ -1220,7 +1222,7 @@ function openMenu(player) {
 // ---------------------------------------------------------------- 原生插件同步桥
 
 function ensureSyncObjectives() {
-  const ids = SYNC_OBJECTIVES.concat(SYNC_SETTINGS.map((s) => s.objective)).concat(['bppplace', 'bppmenu']);
+  const ids = SYNC_OBJECTIVES.concat(SYNC_SETTINGS.map((s) => s.objective)).concat(['bppplace', 'bppmenu', 'bppnudge', 'bppdir']);
   for (const id of ids) {
     try {
       if (!world.scoreboard.getObjective(id)) world.scoreboard.addObjective(id, id);
@@ -1325,6 +1327,60 @@ function placeTick() {
     if (!ghost) continue;
     tryEasyPlace(player, { x: ghost.x, y: ghost.y, z: ghost.z });
   }
+}
+
+let lastNudgeSeq = null;
+
+function readNudge() {
+  const objective = world.scoreboard.getObjective('bppnudge');
+  if (!objective) return null;
+  try {
+    const seq = objective.getScore(SYNC_PLAYER);
+    if (typeof seq !== 'number') return null;
+    let dir = 1;
+    const dirObjective = world.scoreboard.getObjective('bppdir');
+    if (dirObjective) {
+      const d = dirObjective.getScore(SYNC_PLAYER);
+      if (typeof d === 'number' && d !== 0) dir = d > 0 ? 1 : -1;
+    }
+    return { seq, dir };
+  } catch (err) {
+    return null;
+  }
+}
+
+// Alt + 滚轮：沿视线主轴微调当前选中的角点（A 或 B）
+function nudgeTick() {
+  const info = readNudge();
+  if (!info) return;
+  if (lastNudgeSeq === null) {
+    lastNudgeSeq = info.seq;
+    return;
+  }
+  if (info.seq === lastNudgeSeq) return;
+  lastNudgeSeq = info.seq;
+
+  const sel = state.selection;
+  if (!sel || !sel.a || !sel.b) return;
+  const which = sel.active === 'b' ? 'b' : 'a';
+  const point = sel[which];
+  if (!point) return;
+
+  const player = world.getAllPlayers()[0];
+  if (!player) return;
+
+  const view = player.getViewDirection();
+  const ax = Math.abs(view.x);
+  const ay = Math.abs(view.y);
+  const az = Math.abs(view.z);
+  let axis = 'y';
+  if (ax >= ay && ax >= az) axis = 'x';
+  else if (az >= ay) axis = 'z';
+
+  const sign = view[axis] >= 0 ? 1 : -1;
+  point[axis] += info.dir * sign;
+  saveState();
+  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（Alt+滚轮，沿视线 ${axis.toUpperCase()} 轴）`);
 }
 
 let lastMenuSeq = null;
@@ -1542,6 +1598,7 @@ system.run(() => {
     system.runInterval(syncTick, 10);
     system.runInterval(placeTick, 2);
     system.runInterval(menuTick, 2);
+    system.runInterval(nudgeTick, 2);
 
     console.log(`[蓝图助手] v${VERSION} 已加载，蓝图 ${SCHEMATICS.length} 个；输入 !bp help`);
   } catch (err) {

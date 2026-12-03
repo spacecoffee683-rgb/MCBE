@@ -49,6 +49,7 @@ const DEFAULT_OPTIONS = {
   guard: true,       // 蓝图期望空气的位置被放上方块时还原
   holdRepeat: true,  // 长按右键连续放置
   consume: true,     // 自动放置消耗背包材料
+  showBox: true,     // 显示选区白框
 };
 
 const PROTECTED = new Set([
@@ -1170,6 +1171,7 @@ function openMenu(player) {
     .button(`越界还原：${toggleText(state.options.guard)}`)
     .button(`消耗材料：${toggleText(state.options.consume)}`)
     .button(`长按连续放置：${toggleText(state.options.holdRepeat !== false)}`)
+    .button(`显示选区白框：${toggleText(state.options.showBox !== false)}`)
     .button('§e给我一把木剑（选框工具）')
     .button('§e选区预览 / 微调并导出')
     .button('§7清除选区')
@@ -1198,12 +1200,15 @@ function openMenu(player) {
         writeSettingScore('bpphold', state.options.holdRepeat);
         break;
       case 5:
+        state.options.showBox = state.options.showBox === false;
+        break;
+      case 6:
         giveSelectorItem(player);
         return;
-      case 6:
+      case 7:
         system.run(() => openSelectionEditor(player));
         return;
-      case 7:
+      case 8:
         state.selection = { a: null, b: null };
         state.lastStructure = null;
         saveState();
@@ -1326,6 +1331,48 @@ function placeTick() {
     const ghost = findGhostTarget(player);
     if (!ghost) continue;
     tryEasyPlace(player, { x: ghost.x, y: ghost.y, z: ghost.z });
+  }
+}
+
+// 用粒子沿 12 条棱画出选区白框（像结构方块的边框）
+function drawSelectionBox() {
+  if (state.options.showBox === false) return;
+  const sel = state.selection;
+  if (!sel || !sel.a || !sel.b) return;
+  const valid = validateSelection(sel.a, sel.b);
+  if (!valid.ok) return;
+
+  let dimension = world.getAllPlayers()[0]?.dimension;
+  try {
+    if (state.dimensionId) dimension = world.getDimension(state.dimensionId);
+  } catch (err) {
+    // 维度不可用时用玩家所在维度
+  }
+  if (!dimension) return;
+
+  const { min, max } = valid;
+  const points = [];
+  const push = (x, y, z) => points.push({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
+
+  for (let x = min.x; x <= max.x; x++) {
+    push(x, min.y, min.z); push(x, min.y, max.z);
+    push(x, max.y, min.z); push(x, max.y, max.z);
+  }
+  for (let y = min.y; y <= max.y; y++) {
+    push(min.x, y, min.z); push(max.x, y, min.z);
+    push(min.x, y, max.z); push(max.x, y, max.z);
+  }
+  for (let z = min.z; z <= max.z; z++) {
+    push(min.x, min.y, z); push(max.x, min.y, z);
+    push(min.x, max.y, z); push(max.x, max.y, z);
+  }
+
+  for (const p of points) {
+    try {
+      dimension.spawnParticle('minecraft:endrod', p);
+    } catch (err) {
+      return; // 粒子不可用就整体放弃，不刷屏报错
+    }
   }
 }
 
@@ -1599,6 +1646,7 @@ system.run(() => {
     system.runInterval(placeTick, 2);
     system.runInterval(menuTick, 2);
     system.runInterval(nudgeTick, 2);
+    system.runInterval(drawSelectionBox, 5);
 
     console.log(`[蓝图助手] v${VERSION} 已加载，蓝图 ${SCHEMATICS.length} 个；输入 !bp help`);
   } catch (err) {

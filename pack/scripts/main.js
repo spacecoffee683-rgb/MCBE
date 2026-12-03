@@ -1,4 +1,4 @@
-// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -482,7 +482,7 @@ function exportSelection(player, name) {
   state.lastStructure = res.id;
   saveState();
   player.sendMessage(`§a已导出 ${res.size.x}×${res.size.y}×${res.size.z}（${res.size.x * res.size.y * res.size.z} 格）→ §f${res.id}§r`);
-  player.sendMessage('§7文件在世界目录的 structures/ 下，复制到 Lamium 蓝图目录即可投影');
+  player.sendMessage('§7插件会把它复制到导出目录（默认 <世界>/lamium/schematics，可在 config.json 修改）');
 }
 
 /** 命名表单：确认后再真正写文件 */

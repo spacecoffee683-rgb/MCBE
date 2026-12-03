@@ -111,7 +111,32 @@
 
 装好后在世界的"行为包"里启用它（需要允许脚本 API，无需实验性玩法）。
 
-### 3. 使用
+### 3. 选区导出（可选）
+
+手持**任意木剑**，在 F9 菜单里打开「选区模式」：
+
+- **左键**点方块 = 点 A（不会真的挖掉方块）
+- **右键**点方块 = 点 B，弹出预览表单
+- 表单里可以改六个坐标、Alt 已被 Lamium 占用，所以微调用 **Ctrl/Shift + 滚轮**
+- 确认后填名称，生成 `.mcstructure` 到世界的 `structures/` 目录
+
+原生插件会把新生成的 `.mcstructure` **自动复制到导出目录**。修改导出目录：
+
+```
+<实例>\mods\BlueprintPlusNative\config\config.json
+```
+
+```json
+{
+  "exportDir": "D:/你的/Lamium蓝图目录"
+}
+```
+
+- `exportDir` 留空 = 默认复制到 `<世界>/lamium/schematics/`
+- 路径可以用 `/`，支持中文；目录不存在会自动创建
+- 实际生效路径会打在日志里：`export config: ... (exportDir='...')`
+
+### 4. 使用
 
 1. 用 Lamium 在游戏里放置蓝图（选择 `.mcstructure`、设置原点）；
 2. 进入世界，插件会自动读取 `lamium/schematics.json` 并同步；

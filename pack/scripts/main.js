@@ -50,6 +50,7 @@ const DEFAULT_OPTIONS = {
   holdRepeat: true,  // 长按右键连续放置
   consume: true,     // 自动放置消耗背包材料
   showBox: true,     // 显示选区白框
+  selectionMode: false, // 选区模式：开启后手持木剑左键设 A、右键设 B
 };
 
 const PROTECTED = new Set([
@@ -430,6 +431,22 @@ function handleWand(player, block, face) {
 
 // ---------------------------------------------------------------- 选区导出
 
+/** 选区模式下如果没木剑就发一把 */
+function ensureSword(player) {
+  try {
+    const container = inventoryOf(player);
+    if (!container) return;
+    for (let i = 0; i < container.size; i++) {
+      const stack = container.getItem(i);
+      if (stack && stack.typeId === 'minecraft:wooden_sword') return;
+    }
+    container.addItem(makeSelector());
+    player.sendMessage('§a已发一把木剑：左键设点 A，右键设点 B');
+  } catch (err) {
+    // 拿不到物品栏就静默
+  }
+}
+
 function giveSelectorItem(player) {
   const container = inventoryOf(player);
   if (!container) {
@@ -480,7 +497,7 @@ function openSelectionNameForm(player) {
   const form = new ModalFormData()
     .title('保存选区')
     .label(`尺寸：${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）\nA ${fmtPos(sel.a)}   B ${fmtPos(sel.b)}`)
-    .textField('名称', '字母 / 数字 / 下划线', suggested)
+    .textField('名称', '字母 / 数字 / 下划线', { defaultValue: suggested })
     .submitButton('导出 .mcstructure');
 
   form.show(player).then((res) => {
@@ -505,12 +522,12 @@ function openSelectionEditor(player) {
   const form = new ModalFormData()
     .title('选区预览 / 微调')
     .label(summary)
-    .textField('A 点 X', '整数', String(a.x))
-    .textField('A 点 Y', '整数', String(a.y))
-    .textField('A 点 Z', '整数', String(a.z))
-    .textField('B 点 X', '整数', String(b.x))
-    .textField('B 点 Y', '整数', String(b.y))
-    .textField('B 点 Z', '整数', String(b.z))
+    .textField('A 点 X', '整数', { defaultValue: String(a.x) })
+    .textField('A 点 Y', '整数', { defaultValue: String(a.y) })
+    .textField('A 点 Z', '整数', { defaultValue: String(a.z) })
+    .textField('B 点 X', '整数', { defaultValue: String(b.x) })
+    .textField('B 点 Y', '整数', { defaultValue: String(b.y) })
+    .textField('B 点 Z', '整数', { defaultValue: String(b.z) })
     .submitButton('下一步：命名');
 
   form.show(player).then((res) => {
@@ -555,7 +572,7 @@ function setPointA(player, block) {
   state.selection.a = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
   state.dimensionId = player.dimension.id;
   saveState();
-  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（Alt+滚轮可微调）`);
+  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（Ctrl+滚轮可微调）`);
 }
 
 function setPointB(player, block) {
@@ -581,6 +598,7 @@ let lastSelectAt = 0;
 function installSelectionTool() {
   try {
     world.beforeEvents.playerBreakBlock.subscribe((ev) => {
+      if (!state.options.selectionMode) return;
       if (!isSelector(heldItem(ev.player))) return;
       ev.cancel = true;
       const block = ev.block;
@@ -1172,6 +1190,7 @@ function openMenu(player) {
     .button(`消耗材料：${toggleText(state.options.consume)}`)
     .button(`长按连续放置：${toggleText(state.options.holdRepeat !== false)}`)
     .button(`显示选区白框：${toggleText(state.options.showBox !== false)}`)
+    .button(`选区模式：${toggleText(state.options.selectionMode === true)}`)
     .button('§e给我一把木剑（选框工具）')
     .button('§e选区预览 / 微调并导出')
     .button('§7清除选区')
@@ -1203,12 +1222,16 @@ function openMenu(player) {
         state.options.showBox = state.options.showBox === false;
         break;
       case 6:
+        state.options.selectionMode = state.options.selectionMode !== true;
+        if (state.options.selectionMode) ensureSword(player);
+        break;
+      case 7:
         giveSelectorItem(player);
         return;
-      case 7:
+      case 8:
         system.run(() => openSelectionEditor(player));
         return;
-      case 8:
+      case 9:
         state.selection = { a: null, b: null };
         state.lastStructure = null;
         saveState();
@@ -1314,7 +1337,7 @@ function placeTick() {
 
   for (const player of world.getAllPlayers()) {
     // 手持木剑：右键 = 设置 B 点并打开预览（不放置）
-    if (isSelector(heldItem(player))) {
+    if (state.options.selectionMode && isSelector(heldItem(player))) {
       const now = Date.now();
       if (now - (lastSelectAt || 0) < 1200) continue; // 长按不重复弹窗
       lastSelectAt = now;
@@ -1427,7 +1450,7 @@ function nudgeTick() {
   const sign = view[axis] >= 0 ? 1 : -1;
   point[axis] += info.dir * sign;
   saveState();
-  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（Alt+滚轮，沿视线 ${axis.toUpperCase()} 轴）`);
+  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（Ctrl+滚轮，沿视线 ${axis.toUpperCase()} 轴）`);
 }
 
 let lastMenuSeq = null;

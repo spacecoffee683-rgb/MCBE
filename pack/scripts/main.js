@@ -468,21 +468,27 @@ function exportSelection(player, name) {
     player.sendMessage('§e' + valid.error);
     return;
   }
-  let dimension = player.dimension;
-  try {
-    if (state.dimensionId) dimension = world.getDimension(state.dimensionId);
-  } catch (err) {
-    dimension = player.dimension;
-  }
-  const res = exportRegion(dimension, sel.a, sel.b, name || state.lastStructure || `bpp_${Date.now()}`);
-  if (!res.ok) {
-    player.sendMessage('§c' + res.error);
-    return;
-  }
-  state.lastStructure = res.id;
+
+  // 交给原生插件写文件：脚本这版引擎只把结构存进世界数据库，不产生 .mcstructure
+  const seq = Math.floor(Date.now() % 1000000000);
+  const dimIndex = state.dimensionId === 'nether' ? 1 : state.dimensionId === 'the_end' ? 2 : 0;
+  setScoreValue('bppax', sel.a.x);
+  setScoreValue('bppay', sel.a.y);
+  setScoreValue('bppaz', sel.a.z);
+  setScoreValue('bppbx', sel.b.x);
+  setScoreValue('bppby', sel.b.y);
+  setScoreValue('bppbz', sel.b.z);
+  setScoreValue('bppdim', dimIndex);
+  setScoreValue('bppxres', 0);
+  setScoreValue('bppreq', seq);
+
+  state.lastStructure = name || `bpp_${seq}`;
+  state.lastExportReq = seq;
+  state.lastExportRes = 0;
   saveState();
-  player.sendMessage(`§a已导出 ${res.size.x}×${res.size.y}×${res.size.z}（${res.size.x * res.size.y * res.size.z} 格）→ §f${res.id}§r`);
-  player.sendMessage('§7插件会把它复制到 mods/Lamium/schematics（可在 config.json 修改）');
+
+  player.sendMessage(`§a已提交导出：${valid.size.x}×${valid.size.y}×${valid.size.z}（${valid.volume} 格）`);
+  player.sendMessage('§7插件会在 1 秒内写出 .mcstructure 到 mods/Lamium/schematics');
 }
 
 /** 命名表单：确认后再真正写文件 */
@@ -1260,13 +1266,21 @@ function openMenu(player) {
 // ---------------------------------------------------------------- 原生插件同步桥
 
 function ensureSyncObjectives() {
-  const ids = SYNC_OBJECTIVES.concat(SYNC_SETTINGS.map((s) => s.objective)).concat(['bppplace', 'bppmenu', 'bppnudge', 'bppdir']);
+  const ids = SYNC_OBJECTIVES.concat(SYNC_SETTINGS.map((s) => s.objective)).concat(['bppplace', 'bppmenu', 'bppnudge', 'bppdir', 'bppreq', 'bppax', 'bppay', 'bppaz', 'bppbx', 'bppby', 'bppbz', 'bppxres']);
   for (const id of ids) {
     try {
       if (!world.scoreboard.getObjective(id)) world.scoreboard.addObjective(id, id);
     } catch (err) {
       // 目标已存在或不支持时忽略
     }
+  }
+}
+
+function setScoreValue(objectiveId, value) {
+  try {
+    world.scoreboard.getObjective(objectiveId)?.setScore?.(SYNC_PLAYER, value | 0);
+  } catch (err) {
+    // setScore 不可用时忽略
   }
 }
 
@@ -1405,6 +1419,35 @@ function drawSelectionBox() {
       dimension.spawnParticle('minecraft:endrod', p);
     } catch (err) {
       return; // 粒子不可用就整体放弃，不刷屏报错
+    }
+  }
+}
+
+let lastExportRes = null;
+
+// 读取原生插件的导出结果（1=成功，负数=失败代码）
+function exportResultTick() {
+  const objective = world.scoreboard.getObjective('bppxres');
+  if (!objective) return;
+  let value;
+  try {
+    value = objective.getScore(SYNC_PLAYER);
+  } catch (err) {
+    return;
+  }
+  if (typeof value !== 'number') return;
+  if (lastExportRes === null) {
+    lastExportRes = value;
+    return;
+  }
+  if (value === lastExportRes) return;
+  lastExportRes = value;
+
+  for (const player of world.getAllPlayers()) {
+    if (value === 1) {
+      player.sendMessage('§a导出成功：文件已写入 Lamium 蓝图目录');
+    } else if (value < 0) {
+      player.sendMessage(`§c导出失败（代码 ${value}），详情看 content log`);
     }
   }
 }
@@ -1679,6 +1722,7 @@ system.run(() => {
     system.runInterval(placeTick, 2);
     system.runInterval(menuTick, 2);
     system.runInterval(nudgeTick, 2);
+    system.runInterval(exportResultTick, 4);
     system.runInterval(drawSelectionBox, 5);
 
     console.log(`[蓝图助手] v${VERSION} 已加载，蓝图 ${SCHEMATICS.length} 个；输入 !bp help`);

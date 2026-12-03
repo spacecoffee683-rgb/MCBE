@@ -1,4 +1,4 @@
-// 选区导出：用「蓝图选框」点两个角，直接生成 .mcstructure
+﻿// 选区导出：用「蓝图选框」点两个角，直接生成 .mcstructure
 //
 // 生成走 @minecraft/server 的 StructureManager（createFromWorld），文件会落在
 // 世界目录的 structures/ 下，复制到 Lamium 的蓝图目录即可当投影用。
@@ -66,12 +66,27 @@ export function exportRegion(dimension, a, b, name) {
   if (!valid.ok) return { ok: false, error: valid.error };
 
   const manager = world.structureManager;
+  console.log('[蓝图助手] structureManager=' + typeof manager + ' createFromWorld=' + (manager ? typeof manager.createFromWorld : 'n/a'));
   if (!manager || typeof manager.createFromWorld !== 'function') {
     return { ok: false, error: '当前版本没有 StructureManager，无法导出' };
   }
 
   const id = sanitizeName(name);
   const { min, max, size } = valid;
+
+  // 优先用 /structure save：它一定会把文件写到世界 structures/ 目录。
+  // createFromWorld 的 World 模式在部分版本只存进世界数据库，不产生文件。
+  try {
+    const cmd =
+      `structure save ${id} ${min.x} ${min.y} ${min.z} ${max.x} ${max.y} ${max.z} disk`;
+    const result = dimension.runCommand(cmd);
+    console.log('[蓝图助手] structure save 命令结果: ' + JSON.stringify(result) + ' / ' + cmd);
+    if (result && result.successCount > 0) {
+      return { ok: true, id, size };
+    }
+  } catch (err) {
+    console.warn('[蓝图助手] structure save 命令失败: ' + err);
+  }
 
   // StructureSaveMode 是字符串枚举：'World' 才会落盘到 world/structures
   const modes = ['World', 'Memory', 0, 1, undefined];
@@ -88,6 +103,7 @@ export function exportRegion(dimension, a, b, name) {
           includeEntities: true,
         });
       }
+      console.log('[蓝图助手] createFromWorld ok id=' + id + ' saveMode=' + String(saveMode));
       return { ok: true, id, size };
     } catch (err) {
       lastError = err;

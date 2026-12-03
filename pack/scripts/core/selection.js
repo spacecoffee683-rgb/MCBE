@@ -1,4 +1,4 @@
-﻿// 选区导出：用「蓝图选框」点两个角，直接生成 .mcstructure
+// 选区导出：用「蓝图选框」点两个角，直接生成 .mcstructure
 //
 // 生成走 @minecraft/server 的 StructureManager（createFromWorld），文件会落在
 // 世界目录的 structures/ 下，复制到 Lamium 的蓝图目录即可当投影用。
@@ -51,8 +51,10 @@ export function validateSelection(a, b) {
 }
 
 export function sanitizeName(raw) {
-  const base = String(raw || '').replace(/[^0-9A-Za-z_\-]/g, '_').slice(0, 40);
-  return base || `选区_${Date.now()}`;
+  // createFromWorld 要求标识符带命名空间，例如 bpp:my_selection
+  const cleaned = String(raw || '').replace(/[^0-9A-Za-z_\-:]/g, '_').replace(/^:+/, '').slice(0, 50);
+  if (!cleaned) return `bpp:s_${Date.now()}`;
+  return cleaned.includes(':') ? cleaned : `bpp:${cleaned}`;
 }
 
 /**
@@ -71,8 +73,8 @@ export function exportRegion(dimension, a, b, name) {
   const id = sanitizeName(name);
   const { min, max, size } = valid;
 
-  // saveMode 的候选值：0=Memory / 1=Disk（旧版枚举），以及字符串写法（新版）
-  const modes = [1, 'disk', 0, 'world', undefined];
+  // saveMode：0=World / 1=Memory（枚举），再兜底不带 options
+  const modes = [0, 1, 'world', 'disk', undefined];
   let lastError = null;
 
   for (const saveMode of modes) {
@@ -86,14 +88,10 @@ export function exportRegion(dimension, a, b, name) {
           includeEntities: true,
         });
       }
-      try {
-        manager.saveToDisk?.(id);
-      } catch (err) {
-        // saveToDisk 可选
-      }
       return { ok: true, id, size };
     } catch (err) {
       lastError = err;
+      console.warn('[蓝图助手] createFromWorld 失败(' + id + ', saveMode=' + String(saveMode) + '): ' + err);
     }
   }
   return { ok: false, error: '导出失败：' + lastError };

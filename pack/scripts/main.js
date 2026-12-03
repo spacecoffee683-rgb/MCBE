@@ -1,4 +1,4 @@
-// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
+﻿// 蓝图助手 Blueprint+ —— 挂在 Lamium 蓝图数据上的本地世界核对 / 纠错 / 轻松放置
 //
 // 设计取舍：
 //  * Bedrock 脚本没有文件读写，所以 .mcstructure 在打包前被转成 JS 数据模块（tools/mcstructure2pack.py）。
@@ -595,7 +595,7 @@ function setPointA(player, block) {
   state.selection.a = { x: Math.floor(loc.x), y: Math.floor(loc.y), z: Math.floor(loc.z) };
   state.dimensionId = player.dimension.id;
   saveState();
-  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（Ctrl+滚轮可微调）`);
+  player.sendMessage(`§a点 A：${fmtPos(state.selection.a)}（按住 · 键滚轮可微调）`);
 }
 
 function setPointB(player, block) {
@@ -1510,7 +1510,7 @@ function nudgeTick() {
   const sign = view[axis] >= 0 ? 1 : -1;
   point[axis] += info.dir * sign;
   saveState();
-  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（Ctrl+滚轮，沿视线 ${axis.toUpperCase()} 轴）`);
+  player.sendMessage(`§b微调 ${which.toUpperCase()}：${fmtPos(point)}（· + 滚轮，沿视线 ${axis.toUpperCase()} 轴）`);
 }
 
 let lastMenuSeq = null;

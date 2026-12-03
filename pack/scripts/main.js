@@ -482,7 +482,7 @@ function exportSelection(player, name) {
   state.lastStructure = res.id;
   saveState();
   player.sendMessage(`§a已导出 ${res.size.x}×${res.size.y}×${res.size.z}（${res.size.x * res.size.y * res.size.z} 格）→ §f${res.id}§r`);
-  player.sendMessage('§7插件会把它复制到导出目录（默认 <世界>/lamium/schematics，可在 config.json 修改）');
+  player.sendMessage('§7插件会把它复制到 mods/Lamium/schematics（可在 config.json 修改）');
 }
 
 /** 命名表单：确认后再真正写文件 */

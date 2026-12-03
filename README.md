@@ -132,7 +132,7 @@
 }
 ```
 
-- `exportDir` 留空 = 默认复制到 `<世界>/lamium/schematics/`
+- `exportDir` 留空 = 默认复制到 `<实例>\mods\Lamium\schematics\`（Lamium 读取蓝图的地方）
 - 路径可以用 `/`，支持中文；目录不存在会自动创建
 - 实际生效路径会打在日志里：`export config: ... (exportDir='...')`
 

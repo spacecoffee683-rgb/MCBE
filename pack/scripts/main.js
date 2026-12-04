@@ -1216,7 +1216,7 @@ function openMenu(player) {
     .button(`选区模式：${toggleText(state.options.selectionMode === true)}`)
     .button('§e给我一把木剑（选框工具）')
     .button('§e选区预览 / 微调并导出')
-    .button('§7清除选区')
+    .button('§c清除选区')
     .button('关闭');
 
   form.show(player).then((response) => {
